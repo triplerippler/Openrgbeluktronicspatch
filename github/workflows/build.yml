@@ -1,0 +1,56 @@
+name: Build OpenRGB 1.1 with ITE 8291 Windows fix
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Get OpenRGB 1.1 source
+        shell: bash
+        run: git clone --depth 1 --branch release_1.1 https://github.com/CalcProgrammer1/OpenRGB.git src
+
+      - name: Apply ITE 8291 / lightbar fix
+        shell: bash
+        working-directory: src
+        run: |
+          cat > fix.patch <<'PATCH_EOF'
+          diff --git a/Controllers/ClevoKeyboardController/ClevoKeyboardController.cpp b/Controllers/ClevoKeyboardController/ClevoKeyboardController.cpp
+          index 676c7542..c503f2f3 100644
+          --- a/Controllers/ClevoKeyboardController/ClevoKeyboardController.cpp
+          +++ b/Controllers/ClevoKeyboardController/ClevoKeyboardController.cpp
+          @@ -84,7 +84,20 @@ std::string ClevoKeyboardController::GetFirmwareVersion()
+           \*---------------------------------------------------------*/
+           void ClevoKeyboardController::WriteControl8291(unsigned char* data)
+           {
+          -    hid_send_feature_report(dev, data, CLEVO_8291_REPORT_SIZE);
+          +    /*-----------------------------------------------------*\
+          +    | The device has no report IDs, so prepend a zero report |
+          +    | ID byte. Required on Windows; hidapi strips it on      |
+          +    | other platforms. Fall back to the old format if the    |
+          +    | prefixed report is rejected.                           |
+          +    \*-----------------------------------------------------*/
+          +    unsigned char buf[CLEVO_8291_REPORT_SIZE + 1];
+          +    buf[0] = 0x00;
+          +    memcpy(&buf[1], data, CLEVO_8291_REPORT_SIZE);
+          +
+          +    if(hid_send_feature_report(dev, buf, CLEVO_8291_REPORT_SIZE + 1) < 0)
+          +    {
+          +        hid_send_feature_report(dev, data, CLEVO_8291_REPORT_SIZE);
+          +    }
+           }
+           
+           void ClevoKeyboardController::WriteRowData(unsigned char* data)
+          diff --git a/Controllers/ClevoLightbarController/ClevoLightbarController.cpp b/Controllers/ClevoLightbarController/ClevoLightbarController.cpp
+          index c0d01ed7..1b60dadc 100644
+          --- a/Controllers/ClevoLightbarController/ClevoLightbarController.cpp
+          +++ b/Controllers/ClevoLightbarController/ClevoLightbarController.cpp
+          @@ -53,7 +53,19 @@ std::string ClevoLightbarController::GetFirmwareVersion()
+           
+           void ClevoLightbarController::WriteControl(unsigned char* data)
+           {
+          -    hid_send_feature_report(dev, data, CLEVO_LIGHTBAR_REPORT_SIZE);
+          +    /*-----------------------------------------------------*\
+          +    | Prepend a zero report ID
